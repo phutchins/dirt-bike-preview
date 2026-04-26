@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dirt Bike & E-Bike Racing</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0d0a06; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: 'Courier New', monospace; color: #f0d080; overflow: hidden; user-select: none; }
+    canvas { display: block; border: 2px solid #3a2800; border-radius: 4px; box-shadow: 0 0 30px #00000099; }
+
+    /* ── Overlays ── */
+    #screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10; }
+    .panel { background: rgba(8,5,0,0.94); border: 2px solid #8b5e00; border-radius: 16px; padding: 28px 36px; text-align: center; pointer-events: all; min-width: 340px; max-width: 620px; width: 92%; }
+    .panel h1 { font-size: 2em; color: #f0a030; margin-bottom: 8px; letter-spacing: 2px; }
+    .panel h2 { font-size: 1.4em; color: #f0c060; margin-bottom: 14px; }
+    .panel p  { color: #b09050; font-size: 0.9em; margin: 5px 0; line-height: 1.7; }
+    .btn { display: inline-block; margin: 8px 6px 0; padding: 10px 28px; font-size: 1em; font-family: inherit; background: #4a2800; color: #f0d080; border: 2px solid #f0a030; border-radius: 8px; cursor: pointer; transition: background .15s; }
+    .btn:hover { background: #7a4200; }
+    .btn.sel  { background: #7a4200; border-color: #fff060; color: #fff; }
+    .btn.sm   { padding: 7px 16px; font-size: 0.85em; }
+    .btn.green { border-color: #60f060; color: #60f060; }
+    .btn.green:hover { background: #1a4a1a; }
+
+    /* ── Grid selectors ── */
+    .sel-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+    .sel-card { background: #1a1000; border: 2px solid #5c3800; border-radius: 10px; padding: 12px 8px; cursor: pointer; transition: border-color .15s, background .15s; }
+    .sel-card:hover  { border-color: #f0a030; background: #2a1800; }
+    .sel-card.active { border-color: #fff060; background: #3a2000; }
+    .sel-card .icon  { font-size: 1.8em; }
+    .sel-card .name  { font-size: 0.75em; color: #f0c060; margin-top: 4px; font-weight: bold; }
+    .sel-card .stat  { font-size: 0.68em; color: #908060; margin-top: 2px; }
+
+    /* ── HUD ── */
+    #hud { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; z-index: 5; }
+    #hud-inner { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 16px; }
+    .hud-box { background: rgba(0,0,0,0.65); border: 1px solid #5c3800; border-radius: 8px; padding: 6px 12px; font-size: 15px; font-weight: bold; text-shadow: 1px 1px 3px #000; }
+    #hud-center { text-align: center; }
+    #pos-badge { font-size: 1.2em; color: #ffe060; }
+    #lap-badge  { font-size: 0.9em; color: #a0d0ff; }
+    #speed-badge { font-size: 1em; color: #80ff80; }
+    #time-badge  { font-size: 0.9em; color: #ffb060; }
+
+    /* ── Result table ── */
+    .result-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+    .result-table th { color: #f0a030; border-bottom: 1px solid #5c3800; padding: 6px 8px; font-size: 0.8em; }
+    .result-table td { padding: 5px 8px; font-size: 0.82em; border-bottom: 1px solid #2a1800; }
+    .result-table tr.player td { color: #ffe060; font-weight: bold; }
+
+    /* ── Diff badge ── */
+    .diff-easy   { color: #60f060; }
+    .diff-medium { color: #f0c060; }
+    .diff-hard   { color: #f06060; }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" style="display:none">
+  <div id="hud-inner">
+    <div class="hud-box">
+      <div id="speed-badge">0 km/h</div>
+      <div id="pos-badge">P1</div>
+    </div>
+    <div class="hud-box" id="hud-center">
+      <div id="lap-badge">Lap 1 / 2</div>
+      <div id="time-badge">0.00s</div>
+    </div>
+    <div class="hud-box" id="hud-right">
+      <div id="bike-badge" style="font-size:0.8em;color:#c0c0c0"></div>
+      <div id="outfit-badge" style="font-size:0.75em;color:#a090b0"></div>
+    </div>
+  </div>
+</div>
+<div id="screen"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+//  Dirt Bike & E-Bike Racing — full featured
+// ══════════════════════════════════════════════════════════
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 1000, H = 520;
+canvas.width = W; canvas.height = H;
+
+function resize() {
+  const s = Math.min((window.innerWidth - 8) / W, (window.innerHeight - 4) / H, 1.15);
+  canvas.style.width  = Math.floor(W * s) + 'px';
+  canvas.style.height = Math.floor(H * s) + 'px';
+}
+resize(); window.addEventListener('resize', resize);
+
+// ══════════════════════════════════════════════════════════
+//  BIKES CONFIG
+// ══════════════════════════════════════════════════════════
+const BIKES = [
+  {
+    id: 'yozma',
+    name: 'Yozma IN10',
+    icon: '⚡',
+    type: 'E-Bike',
+    color: '#00aaff',
+    frameColor: '#005588',
+    topSpeed: 420,      // px/s  (~85 km/h)
+    torque: 2600,
+    braking: 3200,
+    weight: 1.05,
+    stat: '85 km/h | Smooth',
+  },
+  {
+    id: 'surron',
+    name: 'Surron LBX',
+    icon: '🔋',
+    type: 'E-Bike',
+    color: '#22dd44',
+    frameColor: '#116622',
+    topSpeed: 480,
+    torque: 3000,
+    braking: 3600,
+    weight: 0.95,
+    stat: '95 km/h | Agile',
+  },
+  {
+    id: 'dirt450',
+    name: '450 Dirt Bike',
+    icon: '🏍️',
+    type: 'Dirt Bike',
+    color: '#ff4400',
+    frameColor: '#882200',
+    topSpeed: 580,
+    torque: 3600,
+    braking: 2800,
+    weight: 1.1,
+    stat: '115 km/h | Beast',
+  },
+];
+
+// ══════════════════════════════════════════════════════════
+//  OUTFITS CONFIG
+// ══════════════════════════════════════════════════════════
+const OUTFITS = [
+  { id: 'moto',    name: 'Moto Pro',   icon: '🟠', bodyColor: '#e05010', helmetColor: '#ff6600', visorColor: '#ff8800', accent: '#ffffff' },
+  { id: 'blue',    name: 'Blue Racer', icon: '🔵', bodyColor: '#1a5fa8', helmetColor: '#2266cc', visorColor: '#00aaff', accent: '#ffffff' },
+  { id: 'green',   name: 'Green Ops',  icon: '🟢', bodyColor: '#226622', helmetColor: '#2a8a2a', visorColor: '#44ff44', accent: '#ffff00' },
+  { id: 'black',   name: 'Stealth',    icon: '⚫', bodyColor: '#222222', helmetColor: '#111111', visorColor: '#ff4400', accent: '#ff4400' },
+  { id: 'purple',  name: 'Neon',       icon: '🟣', bodyColor: '#6622aa', helmetColor: '#8833cc', visorColor: '#ff00ff', accent: '#ff00ff' },
+  { id: 'white',   name: 'White Out',  icon: '⚪', bodyColor: '#cccccc', helmetColor: '#eeeeee', visorColor: '#00aaff', accent: '#ff4400' },
+];
+
+// ══════════════════════════════════════════════════════════
+//  TRACKS CONFIG
+// ══════════════════════════════════════════════════════════
+const TRACKS = [
+  {
+    id: 'beginner',
+    name: 'Sandy Flats',
+    icon: '🏖️',
+    diff: 'easy',
+    laps: 2,
+    skyTop: '#4a8aba', skyBot: '#c8b06c',
+    dirtTop: '#c8a060', dirtBot: '#7a5030',
+    lineColor: '#dda040',
+    segments: [
+      { type:'flat', len:300 },
+      { type:'hill', len:350, h:-60 },
+      { type:'flat', len:150 },
+      { type:'hill', len:350, h:50 },
+      { type:'flat', len:200 },
+      { type:'jump', len:180, h:-70 },
+      { type:'land', len:180, h:50 },
+      { type:'flat', len:200 },
+      { type:'hill', len:300, h:-50 },
+      { type:'hill', len:300, h:40 },
+      { type:'flat', len:250 },
+      { type:'bump', len:80,  h:-35 },
+      { type:'bump', len:80,  h:35 },
+      { type:'flat', len:250 },
+      { type:'jump', len:200, h:-60 },
+      { type:'land', len:200, h:45 },
+      { type:'flat', len:350 },
+    ],
+  },
+  {
+    id: 'intermediate',
+    name: 'Rocky Ridge',
+    icon: '⛰️',
+    diff: 'medium',
+    laps: 2,
+    skyTop: '#2a4a6a', skyBot: '#8a7060',
+    dirtTop: '#9a7850', dirtBot: '#5a3820',
+    lineColor: '#cc8830',
+    segments: [
+      { type:'flat', len:200 },
+      { type:'hill', len:300, h:-100 },
+      { type:'flat', len:100 },
+      { type:'hill', len:250, h:80 },
+      { type:'jump', len:220, h:-120 },
+      { type:'land', len:220, h:90 },
+      { type:'flat', len:150 },
+      { type:'hill', len:400, h:-90 },
+      { type:'bump', len:100, h:-50 },
+      { type:'bump', len:100, h:50 },
+      { type:'hill', len:400, h:80 },
+      { type:'flat', len:150 },
+      { type:'jump', len:280, h:-110 },
+      { type:'land', len:280, h:85 },
+      { type:'flat', len:150 },
+      { type:'bump', len:120, h:-60 },
+      { type:'bump', len:120, h:60 },
+      { type:'bump', len:120, h:-60 },
+      { type:'flat', len:300 },
+    ],
+  },
+  {
+    id: 'hard',
+    name: 'Volcano Peak',
+    icon: '🌋',
+    diff: 'hard',
+    laps: 3,
+    skyTop: '#1a0808', skyBot: '#603018',
+    dirtTop: '#7a4828', dirtBot: '#3a1a08',
+    lineColor: '#aa5020',
+    segments: [
+      { type:'flat', len:150 },
+      { type:'hill', len:300, h:-130 },
+      { type:'jump', len:260, h:-150 },
+      { type:'land', len:260, h:120 },
+      { type:'flat', len:100 },
+      { type:'bump', len:100, h:-70 },
+      { type:'bump', len:100, h:70 },
+      { type:'bump', len:100, h:-70 },
+      { type:'hill', len:350, h:-110 },
+      { type:'hill', len:350, h:100 },
+      { type:'jump', len:300, h:-160 },
+      { type:'land', len:300, h:130 },
+      { type:'flat', len:100 },
+      { type:'jump', len:250, h:-140 },
+      { type:'land', len:250, h:115 },
+      { type:'flat', len:100 },
+      { type:'bump', len:80,  h:-80 },
+      { type:'bump', len:80,  h:80 },
+      { type:'bump', len:80,  h:-80 },
+      { type:'bump', len:80,  h:80 },
+      { type:'flat', len:300 },
+    ],
+  },
+];
+
+// ══════════════════════════════════════════════════════════
+//  BUILD TRACK POINTS
+// ══════════════════════════════════════════════════════════
+function buildTrackPoints(segments) {
+  const pts = [];
+  let x = 0, y = 290;
+  pts.push({ x, y });
+  for (const seg of segments) {
+    const steps = Math.max(2, Math.floor(seg.len / 8));
+    const dy = seg.h ? seg.h / steps : 0;
+    for (let i = 0; i < steps; i++) {
+      x += seg.len / steps;
+      if (seg.type === 'flat')               { /* y fixed */ }
+      else if (seg.type === 'hill' || seg.type === 'jump') { y += dy; }
+      else if (seg.type === 'land')          { y += dy; }
+      else if (seg.type === 'bump')          { y += (i < steps / 2 ? dy : -dy); }
+      pts.push({ x, y });
+    }
+  }
+  pts.push({ x: x + 300, y: 290 });
+  return pts;
+}
+
+function getY(pts, wx) {
+  let lo = 0, hi = pts.length - 2;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].x <= wx) lo = mid; else hi = mid;
+  }
+  const p0 = pts[lo], p1 = pts[lo + 1] || p0;
+  if (p1.x === p0.x) return p0.y;
+  const t = (wx - p0.x) / (p1.x - p0.x);
+  return p0.y + t * (p1.y - p0.y);
+}
+
+function getAngle(pts, wx) {
+  let lo = 0, hi = pts.length - 2;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].x <= wx) lo = mid; else hi = mid;
+  }
+  const p0 = pts[lo], p1 = pts[lo + 1] || p0;
+  return Math.atan2(p1.y - p0.y, p1.x - p0.x);
+}
+
+// ══════════════════════════════════════════════════════════
+//  AUDIO (Web Audio API)
+// ══════════════════════════════════════════════════════════
+let audioCtx = null;
+let engineNode = null, engineGain = null;
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+
+function startEngine(isEBike) {
+  ensureAudio();
+  if (engineNode) { try { engineNode.stop(); } catch(e){} }
+  engineNode = audioCtx.createOscillator();
+  engineGain = audioCtx.createGain();
+  engineNode.type = isEBike ? 'sine' : 'sawtooth';
+  engineNode.frequency.value = isEBike ? 120 : 90;
+  engineGain.gain.value = 0.08;
+  engineNode.connect(engineGain);
+  engineGain.connect(audioCtx.destination);
+  engineNode.start();
+}
+
+function updateEngineSound(speed, throttle, isEBike) {
+  if (!engineNode) return;
+  const base = isEBike ? 120 : 80;
+  const top  = isEBike ? 600 : 500;
+  const freq = base + (speed / (isEBike ? 480 : 580)) * (top - base);
+  engineNode.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.05);
+  engineGain.gain.setTargetAtTime(throttle ? 0.12 : 0.05, audioCtx.currentTime, 0.08);
+}
+
+function stopEngine() {
+  if (engineNode) { try { engineNode.stop(); } catch(e){} engineNode = null; }
+}
+
+function playCrash() {
+  ensureAudio();
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.4, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.1));
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(audioCtx.destination);
+  src.start();
+}
+
+function playLand() {
+  ensureAudio();
+  const osc = audioCtx.createOscillator();
+  const g   = audioCtx.createGain();
+  osc.frequency.value = 120;
+  g.gain.setValueAtTime(0.2, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+  osc.connect(g); g.connect(audioCtx.destination);
+  osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+}
+
+function playFinish() {
+  ensureAudio();
+  [523, 659, 784, 1047].forEach((f, i) => {
+    const osc = audioCtx.createOscillator();
+    const g   = audioCtx.createGain();
+    osc.frequency.value = f;
+    osc.type = 'sine';
+    const t = audioCtx.currentTime + i * 0.13;
+    g.gain.setValueAtTime(0.15, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + 0.3);
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+//  GAME STATE
+// ══════════════════════════════════════════════════════════
+let gameState = 'menu'; // menu | bikeSelect | outfitSelect | trackSelect | racing | paused | results
+let selectedBike   = BIKES[2];      // 450 default
+let selectedOutfit = OUTFITS[0];
+let selectedTrack  = TRACKS[0];
+
+let trackPts = [];
+let FINISH_X = 0;
+let player = {};
+let aiRiders = [];
+let keys = {};
+let camX = 0;
+let raceTime = 0;
+let lapTimes = [];
+let aiStarted = false;
+let countdown = 0;
+let countdownTimer = 0;
+let lastTs = 0;
+let animId = null;
+
+// ── AI CONFIG ──────────────────────────────────────────────
+const AI_CONFIGS = [
+  { name: 'Ramirez',  color: '#22aaff', helmetColor: '#1188cc', bikeColor: '#0066aa', topSpeed: 490, torque: 2800, skill: 0.88 },
+  { name: 'Torres',   color: '#ff4488', helmetColor: '#cc2266', bikeColor: '#882244', topSpeed: 520, torque: 3100, skill: 0.76 },
+  { name: 'Wheeler',  color: '#22dd44', helmetColor: '#118822', bikeColor: '#226622', topSpeed: 460, torque: 2500, skill: 0.65 },
+];
+
+// ══════════════════════════════════════════════════════════
+//  PHYSICS CONSTANTS
+// ══════════════════════════════════════════════════════════
+const GRAVITY      = 1900;
+const LEAN_RATE    = 3.8;
+const FRICTION     = 0.86;
+const AIR_FRICTION = 0.997;
+const WHEEL_R      = 14;
+const BIKE_W       = 52;
+
+function makeRider(x, bikeConf, isPlayer) {
+  return {
+    x, y: 260,
+    vx: 0, vy: 0,
+    angle: 0, av: 0,
+    onGround: false,
+    crashed: false,
+    crashTimer: 0,
+    lastCheckX: x,
+    lap: 1,
+    finished: false,
+    finishTime: 0,
+    airTime: 0,
+    bikeConf,
+    isPlayer,
+  };
+}
+
+// ══════════════════════════════════════════════════════════
+//  INIT RACE
+// ══════════════════════════════════════════════════════════
+function initRace() {
+  trackPts = buildTrackPoints(selectedTrack.segments);
+  FINISH_X = trackPts[trackPts.length - 1].x - 80;
+
+  player = makeRider(120, selectedBike, true);
+  aiRiders = AI_CONFIGS.map((ai, i) => {
+    const r = makeRider(120 - (i + 1) * 60, ai, false);
+    r.aiConf = ai;
+    return r;
+  });
+
+  camX = 0;
+  raceTime = 0;
+  lapTimes = [];
+  aiStarted = false;
+  countdown = 3;
+  countdownTimer = 1.0;
+  lastTs = 0;
+
+  const isEBike = selectedBike.type === 'E-Bike';
+  startEngine(isEBike);
+}
+
+// ══════════════════════════════════════════════════════════
+//  UPDATE RIDER
+// ══════════════════════════════════════════════════════════
+function updateRider(r, dt, throttle, brake, leanBack, leanFwd) {
+  if (r.finished) return;
+
+  if (r.crashed) {
+    r.crashTimer -= dt;
+    if (r.crashTimer <= 0) respawnRider(r);
+    return;
+  }
+
+  const gY    = getY(trackPts, r.x) - WHEEL_R;
+  const gAngle = getAngle(trackPts, r.x);
+  const bottomY = r.y + WHEEL_R + Math.abs(Math.sin(r.angle)) * 8;
+  const wasAir = !r.onGround;
+  r.onGround = bottomY >= gY - 6;
+
+  if (r.onGround) {
+    if (wasAir && r.vy > 200) playLand();
+    r.y = gY - 2;
+    if (r.vy > 0) r.vy = 0;
+    r.airTime = 0;
+
+    const nx = Math.cos(gAngle), ny = Math.sin(gAngle);
+    const bc = r.bikeConf || r.aiConf;
+    if (throttle && r.vx < bc.topSpeed) {
+      r.vx += nx * bc.torque * dt;
+      r.vy += ny * bc.torque * dt;
+    }
+    if (brake) {
+      r.vx -= Math.sign(r.vx) * (bc.braking || 3000) * dt;
+      if (Math.abs(r.vx) < 5) r.vx = 0;
+    }
+    r.vx *= Math.pow(FRICTION, dt * 60);
+    const target = gAngle * 0.55;
+    r.angle += (target - r.angle) * 9 * dt;
+    r.av = 0;
+  } else {
+    r.vy += GRAVITY * r.weight || GRAVITY;
+    r.vx *= Math.pow(AIR_FRICTION, dt * 60);
+    r.airTime = (r.airTime || 0) + dt;
+  }
+
+  if (leanBack) r.av -= LEAN_RATE;
+  if (leanFwd)  r.av += LEAN_RATE;
+  r.av *= 0.84;
+  r.angle += r.av * dt;
+  r.angle = Math.max(-1.3, Math.min(1.3, r.angle));
+
+  r.x += r.vx * dt;
+  r.y += r.vy * dt;
+
+  if (r.x < 50) { r.x = 50; r.vx = 0; }
+
+  // crash if wildly tilted on ground
+  if (Math.abs(r.angle) > 1.2 && r.onGround && Math.abs(r.vx) > 30) {
+    crashRider(r);
+    return;
+  }
+
+  // lap / finish
+  if (r.x >= FINISH_X) {
+    if (r.lap < selectedTrack.laps) {
+      r.lap++;
+      r.x = 120;
+      r.y = 260;
+      r.vx = 0; r.vy = 0; r.angle = 0;
+    } else {
+      r.finished = true;
+      r.finishTime = raceTime;
+      if (r.isPlayer) { stopEngine(); playFinish(); }
+    }
+  }
+}
+
+function crashRider(r) {
+  r.crashed = true;
+  r.crashTimer = 2.2;
+  r.vx = 0; r.vy = 0;
+  if (r.isPlayer) playCrash();
+}
+
+function respawnRider(r) {
+  const gy = getY(trackPts, r.lastCheckX);
+  r.x = r.lastCheckX;
+  r.y = gy - WHEEL_R * 2;
+  r.vx = 0; r.vy = 0;
+  r.angle = 0; r.av = 0;
+  r.crashed = false;
+}
+
+// ══════════════════════════════════════════════════════════
+//  AI CONTROL
+// ══════════════════════════════════════════════════════════
+function aiControl(r) {
+  if (!r.aiConf) return { throttle: false, brake: false, leanBack: false, leanFwd: false };
+  const skill = r.aiConf.skill;
+  const gAngle = getAngle(trackPts, r.x + 60);
+  const throttle = Math.random() < skill * 0.97;
+  const brake = !r.onGround ? false : gAngle > 0.3 && r.vx > 200 && Math.random() < skill;
+  const leanBack = r.airTime > 0.05 && gAngle < -0.2 && Math.random() < skill;
+  const leanFwd  = r.airTime > 0.05 && gAngle >  0.2 && Math.random() < skill;
+  return { throttle, brake, leanBack, leanFwd };
+}
+
+// ══════════════════════════════════════════════════════════
+//  MAIN LOOP
+// ══════════════════════════════════════════════════════════
+function loop(ts) {
+  animId = requestAnimationFrame(loop);
+  const dt = Math.min((ts - (lastTs || ts)) / 1000, 0.05);
+  lastTs = ts;
+
+  if (gameState !== 'racing') { draw(); return; }
+
+  // Countdown
+  if (countdown > 0) {
+    countdownTimer -= dt;
+    if (countdownTimer <= 0) {
+      countdown--;
+      countdownTimer = 1.0;
+      if (countdown === 0) aiStarted = true;
+    }
+    draw();
+    return;
+  }
+
+  raceTime += dt;
+
+  // Player input
+  const throttle = (keys['ArrowRight'] || keys['d'] || keys['D']) && !player.finished;
+  const brake    = (keys['ArrowLeft']  || keys['a'] || keys['A']) && !player.finished;
+  const leanBack = keys['ArrowUp']    || keys['w'] || keys['W'];
+  const leanFwd  = keys['ArrowDown']  || keys['s'] || keys['S'];
+  if (keys['r'] || keys['R']) respawnRider(player);
+  if (keys['Escape'] && !player.finished) { gameState = 'paused'; showPauseScreen(); return; }
+
+  updateRider(player, dt, throttle, brake, leanBack, leanFwd);
+
+  // AI
+  if (aiStarted) {
+    for (const ai of aiRiders) {
+      const ctrl = aiControl(ai);
+      updateRider(ai, dt, ctrl.throttle, ctrl.brake, ctrl.leanBack, ctrl.leanFwd);
+    }
+  }
+
+  // Engine sound
+  updateEngineSound(Math.abs(player.vx), throttle, selectedBike.type === 'E-Bike');
+
+  // Player checkpoint
+  if (player.onGround && !player.crashed) player.lastCheckX = player.x;
+
+  // Camera
+  const tgt = player.x - W * 0.32;
+  camX += (tgt - camX) * 10 * dt;
+  camX = Math.max(0, camX);
+
+  // HUD
+  const kmh = Math.abs(player.vx) * 3.6;
+  document.getElementById('speed-badge').textContent = kmh.toFixed(0) + ' km/h';
+  document.getElementById('lap-badge').textContent = `Lap ${player.lap} / ${selectedTrack.laps}`;
+  document.getElementById('time-badge').textContent = raceTime.toFixed(2) + 's';
+
+  // Position
+  const riders = [player, ...aiRiders].filter(r => !r.finished).sort((a, b) => {
+    const aProgress = (a.lap - 1) * FINISH_X + a.x;
+    const bProgress = (b.lap - 1) * FINISH_X + b.x;
+    return bProgress - aProgress;
+  });
+  const pos = riders.indexOf(player) + 1 + aiRiders.filter(r => r.finished).length;
+  document.getElementById('pos-badge').textContent = `P${pos} of ${1 + aiRiders.length}`;
+
+  // Check all finished
+  if (player.finished && aiRiders.every(r => r.finished)) {
+    setTimeout(showResults, 600);
+    gameState = 'results';
+  } else if (player.finished && !gameState.endsWith('shown')) {
+    gameState = 'results-shown';
+    setTimeout(showResults, 600);
+  }
+
+  draw();
+}
+
+// ══════════════════════════════════════════════════════════
+//  DRAW
+// ══════════════════════════════════════════════════════════
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  if (gameState === 'racing' || gameState === 'results-shown' || gameState === 'results') {
+    drawRace();
+  } else {
+    // Menu background
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#1a0f00');
+    bg.addColorStop(1, '#0a0600');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    // Faint track lines
+    ctx.strokeStyle = '#2a1800';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 100 + i * 80);
+      ctx.bezierCurveTo(W / 3, 80 + i * 80, W * 2 / 3, 120 + i * 80, W, 100 + i * 80);
+      ctx.stroke();
+    }
+  }
+
+  if (gameState === 'racing') {
+    // Countdown overlay
+    if (countdown > 0) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = countdown === 1 ? '#ff4040' : '#fff060';
+      ctx.font = `bold ${120}px Courier New`;
+      ctx.shadowColor = '#ff8800';
+      ctx.shadowBlur = 30;
+      ctx.fillText(countdown.toString(), W / 2, H / 2 + 40);
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 22px Courier New';
+      ctx.fillStyle = '#f0c060';
+      ctx.fillText('GET READY!', W / 2, H / 2 + 80);
+      ctx.textAlign = 'left';
+    }
+  }
+}
+
+function drawRace() {
+  const track = selectedTrack;
+
+  // Sky
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, track.skyTop);
+  sky.addColorStop(1, track.skyBot);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Parallax hills
+  if (track.id === 'hard') {
+    // Volcanic rocks
+    ctx.fillStyle = '#3a1808';
+    for (let i = 0; i < 8; i++) {
+      const hx = ((i * 250 - camX * 0.15) % (W + 300) + W + 300) % (W + 300) - 100;
+      ctx.beginPath();
+      ctx.moveTo(hx, H);
+      ctx.lineTo(hx - 60, H * 0.55);
+      ctx.lineTo(hx + 60, H * 0.55);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = track.id === 'intermediate' ? '#4a5a3a' : '#5c8a3c';
+    for (let i = 0; i < 7; i++) {
+      const hx = ((i * 280 - camX * 0.18) % (W + 360) + W + 360) % (W + 360) - 100;
+      ctx.beginPath();
+      ctx.ellipse(hx, H * 0.52, 160, 80, 0, Math.PI, 0);
+      ctx.fill();
+    }
+  }
+
+  // Track fill
+  const pts = trackPts;
+  const vi0 = Math.max(0, Math.floor(camX / 8) - 2);
+  const vi1 = Math.min(pts.length - 1, vi0 + Math.ceil(W / 8) + 6);
+
+  ctx.beginPath();
+  ctx.moveTo(pts[vi0].x - camX, pts[vi0].y);
+  for (let i = vi0; i <= vi1; i++) ctx.lineTo(pts[i].x - camX, pts[i].y);
+  ctx.lineTo(pts[vi1].x - camX, H + 40);
+  ctx.lineTo(pts[vi0].x - camX, H + 40);
+  ctx.closePath();
+
+  const dg = ctx.createLinearGradient(0, 180, 0, H);
+  dg.addColorStop(0, track.dirtTop);
+  dg.addColorStop(0.4, track.dirtBot);
+  dg.addColorStop(1, '#1a0a00');
+  ctx.fillStyle = dg;
+  ctx.fill();
+
+  // Track surface
+  ctx.beginPath();
+  ctx.moveTo(pts[vi0].x - camX, pts[vi0].y);
+  for (let i = vi0; i <= vi1; i++) ctx.lineTo(pts[i].x - camX, pts[i].y);
+  ctx.strokeStyle = track.lineColor;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Decorations: rocks & tires
+  for (let i = 0; i < pts.length; i += 20) {
+    const px = pts[i].x - camX;
+    if (px < -20 || px > W + 20) continue;
+    const py = pts[i].y;
+    if ((i / 20) % 3 === 0) {
+      // Rock
+      ctx.fillStyle = '#6a5040';
+      ctx.beginPath();
+      ctx.ellipse(px + 8, py - 4, 9, 6, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if ((i / 20) % 7 === 0) {
+      // Tire marker
+      ctx.strokeStyle = '#cc4400';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(px, py - 8, 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Start line
+  const sx = 120 - camX;
+  if (sx > -10 && sx < W + 10) {
+    const sgy = getY(pts, 120);
+    ctx.strokeStyle = '#00ff80';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(sx, sgy - 65); ctx.lineTo(sx, sgy); ctx.stroke();
+    ctx.fillStyle = '#00ff80';
+    ctx.font = 'bold 13px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('START', sx, sgy - 70);
+    ctx.textAlign = 'left';
+  }
+
+  // Finish line
+  const fx = FINISH_X - camX;
+  if (fx > -10 && fx < W + 10) {
+    const fgy = getY(pts, FINISH_X);
+    for (let i = 0; i < 9; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000';
+      ctx.fillRect(fx - 5, fgy - 65 + i * 8, 10, 8);
+    }
+    ctx.strokeStyle = '#ffff00';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(fx, fgy - 72); ctx.lineTo(fx, fgy); ctx.stroke();
+    ctx.fillStyle = '#ffff00';
+    ctx.font = 'bold 13px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('FINISH', fx, fgy - 77);
+    ctx.textAlign = 'left';
+  }
+
+  // AI riders (behind player)
+  for (const ai of aiRiders) {
+    if (!ai.finished) drawRider(ai, false);
+  }
+
+  // Player
+  drawRider(player, true);
+}
+
+function drawRider(r, isPlayer) {
+  const sx = r.x - camX;
+  const sy = r.y;
+  if (sx < -80 || sx > W + 80) return;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(r.angle);
+
+  if (r.crashed) ctx.globalAlpha = 0.45 + 0.45 * Math.sin(Date.now() / 80);
+
+  const bc = r.bikeConf || r.aiConf;
+  const fc = isPlayer ? selectedBike.frameColor : (bc.bikeColor || '#444');
+  const mc = isPlayer ? selectedBike.color      : (bc.color     || '#888');
+
+  // Rear wheel
+  ctx.beginPath(); ctx.arc(-BIKE_W / 2, 7, WHEEL_R, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a1a1a'; ctx.fill();
+  ctx.strokeStyle = '#707070'; ctx.lineWidth = 4; ctx.stroke();
+  // Rim
+  ctx.beginPath(); ctx.arc(-BIKE_W / 2, 7, WHEEL_R * 0.55, 0, Math.PI * 2);
+  ctx.strokeStyle = mc; ctx.lineWidth = 2; ctx.stroke();
+
+  // Front wheel
+  ctx.beginPath(); ctx.arc(BIKE_W / 2, 7, WHEEL_R, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a1a1a'; ctx.fill();
+  ctx.strokeStyle = '#707070'; ctx.lineWidth = 4; ctx.stroke();
+  ctx.beginPath(); ctx.arc(BIKE_W / 2, 7, WHEEL_R * 0.55, 0, Math.PI * 2);
+  ctx.strokeStyle = mc; ctx.lineWidth = 2; ctx.stroke();
+
+  // Frame
+  ctx.strokeStyle = fc;
+  ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-BIKE_W / 2, 7);
+  ctx.lineTo(0, -14);
+  ctx.lineTo(BIKE_W / 2, 3);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(-8, -14); ctx.lineTo(-8, 7);
+  ctx.strokeStyle = mc; ctx.lineWidth = 4; ctx.stroke();
+
+  // Body plate / fender
+  ctx.fillStyle = mc;
+  ctx.fillRect(-20, -20, 30, 7);
+
+  // Seat
+  ctx.fillStyle = '#222';
+  ctx.fillRect(-14, -23, 22, 6);
+
+  // Rider outfit
+  const oc = isPlayer ? selectedOutfit : { bodyColor: bc.color || '#888', helmetColor: bc.helmetColor || '#555', visorColor: '#aaa' };
+
+  // Body
+  ctx.fillStyle = oc.bodyColor;
+  ctx.fillRect(-9, -42, 15, 22);
+
+  // Arms
+  ctx.fillStyle = oc.bodyColor;
+  ctx.fillRect(4, -38, 18, 7);
+  ctx.fillRect(-24, -38, 18, 7);
+
+  // Helmet
+  ctx.fillStyle = oc.helmetColor;
+  ctx.beginPath();
+  ctx.arc(2, -46, 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Visor
+  ctx.fillStyle = oc.visorColor;
+  ctx.fillRect(-2, -51, 15, 8);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(0, -50, 12, 5);
+
+  // Number plate (player only)
+  if (isPlayer) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-6, -36, 10, 7);
+    ctx.fillStyle = '#000';
+    ctx.font = 'bold 6px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('1', -1, -30);
+    ctx.textAlign = 'left';
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // Crash flash
+  if (r.isPlayer && r.crashed) {
+    ctx.fillStyle = 'rgba(255,60,0,0.12)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ff5020';
+    ctx.font = 'bold 26px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('CRASHED! Respawning…', W / 2, H / 2 - 16);
+    ctx.font = '18px Courier New';
+    ctx.fillText(r.crashTimer.toFixed(1) + 's', W / 2, H / 2 + 16);
+    ctx.textAlign = 'left';
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+//  SCREEN MANAGER
+// ══════════════════════════════════════════════════════════
+const screen = document.getElementById('screen');
+
+function showPanel(html) {
+  screen.innerHTML = `<div class="panel">${html}</div>`;
+  screen.style.display = 'flex';
+}
+
+function hidePanel() {
+  screen.style.display = 'none';
+  document.getElementById('hud').style.display = 'block';
+}
+
+// ── MAIN MENU ──────────────────────────────────────────────
+function showMenu() {
+  stopEngine();
+  gameState = 'menu';
+  document.getElementById('hud').style.display = 'none';
+  showPanel(`
+    <div style="font-size:3em;margin-bottom:4px">🏍️</div>
+    <h1>DIRT BIKE RACING</h1>
+    <p>Select your bike, outfit, and track — then race!</p>
+    <p style="margin-top:10px;font-size:0.82em">Featuring Yozma IN10, Surron LBX &amp; 450 Dirt Bike</p>
+    <div style="margin-top:20px">
+      <button class="btn" onclick="showBikeSelect()">🏁 START RACE</button>
+    </div>
+    <div style="margin-top:10px">
+      <div style="font-size:0.78em;color:#806040;margin-top:12px">→/D Throttle &nbsp;|&nbsp; ←/A Brake &nbsp;|&nbsp; ↑/W Lean Back &nbsp;|&nbsp; ↓/S Lean Fwd &nbsp;|&nbsp; R Respawn &nbsp;|&nbsp; ESC Pause</div>
+    </div>
+  `);
+}
+
+// ── BIKE SELECT ────────────────────────────────────────────
+function showBikeSelect() {
+  gameState = 'bikeSelect';
+  const cards = BIKES.map(b => `
+    <div class="sel-card ${b.id === selectedBike.id ? 'active' : ''}" onclick="selectBike('${b.id}')">
+      <div class="icon">${b.icon}</div>
+      <div class="name">${b.name}</div>
+      <div class="stat">${b.type}</div>
+      <div class="stat">${b.stat}</div>
+    </div>`).join('');
+  showPanel(`
+    <h2>🏍️ Choose Your Bike</h2>
+    <div class="sel-grid">${cards}</div>
+    <div>
+      <button class="btn" onclick="showMenu()">← Back</button>
+      <button class="btn green" onclick="showOutfitSelect()">Next →</button>
+    </div>
+  `);
+}
+
+function selectBike(id) {
+  selectedBike = BIKES.find(b => b.id === id);
+  showBikeSelect();
+}
+
+// ── OUTFIT SELECT ──────────────────────────────────────────
+function showOutfitSelect() {
+  gameState = 'outfitSelect';
+  const cards = OUTFITS.map(o => `
+    <div class="sel-card ${o.id === selectedOutfit.id ? 'active' : ''}" onclick="selectOutfit('${o.id}')">
+      <div class="icon">${o.icon}</div>
+      <div class="name">${o.name}</div>
+    </div>`).join('');
+  showPanel(`
+    <h2>🎽 Choose Your Outfit</h2>
+    <div class="sel-grid" style="grid-template-columns:repeat(3,1fr)">${cards}</div>
+    <div>
+      <button class="btn" onclick="showBikeSelect()">← Back</button>
+      <button class="btn green" onclick="showTrackSelect()">Next →</button>
+    </div>
+  `);
+}
+
+function selectOutfit(id) {
+  selectedOutfit = OUTFITS.find(o => o.id === id);
+  showOutfitSelect();
+}
+
+// ── TRACK SELECT ───────────────────────────────────────────
+function showTrackSelect() {
+  gameState = 'trackSelect';
+  const cards = TRACKS.map(t => `
+    <div class="sel-card ${t.id === selectedTrack.id ? 'active' : ''}" onclick="selectTrack('${t.id}')">
+      <div class="icon">${t.icon}</div>
+      <div class="name">${t.name}</div>
+      <div class="stat diff-${t.diff}">${t.diff.toUpperCase()}</div>
+      <div class="stat">${t.laps} laps</div>
+    </div>`).join('');
+  showPanel(`
+    <h2>🗺️ Choose Your Track</h2>
+    <div class="sel-grid">${cards}</div>
+    <div>
+      <button class="btn" onclick="showOutfitSelect()">← Back</button>
+      <button class="btn green" onclick="startRace()">🏁 Race!</button>
+    </div>
+  `);
+}
+
+function selectTrack(id) {
+  selectedTrack = TRACKS.find(t => t.id === id);
+  showTrackSelect();
+}
+
+// ── START RACE ─────────────────────────────────────────────
+function startRace() {
+  ensureAudio();
+  initRace();
+  gameState = 'racing';
+  document.getElementById('bike-badge').textContent = selectedBike.name;
+  document.getElementById('outfit-badge').textContent = selectedOutfit.name + ' · ' + selectedTrack.name;
+  hidePanel();
+  if (!animId) animId = requestAnimationFrame(loop);
+}
+
+// ── PAUSE ──────────────────────────────────────────────────
+function showPauseScreen() {
+  stopEngine();
+  showPanel(`
+    <h2>⏸ PAUSED</h2>
+    <p>${selectedTrack.name} · ${selectedBike.name}</p>
+    <p style="margin-top:8px;color:#808060">Time: ${raceTime.toFixed(2)}s</p>
+    <div style="margin-top:18px">
+      <button class="btn green" onclick="resumeRace()">▶ Resume</button>
+      <button class="btn" onclick="showMenu()">🏠 Menu</button>
+    </div>
+  `);
+}
+
+function resumeRace() {
+  const isEBike = selectedBike.type === 'E-Bike';
+  startEngine(isEBike);
+  gameState = 'racing';
+  lastTs = 0;
+  hidePanel();
+}
+
+// ── RESULTS ───────────────────────────────────────────────
+function showResults() {
+  stopEngine();
+  document.getElementById('hud').style.display = 'none';
+  // Build results list
+  const allRiders = [
+    { name: 'You', time: player.finishTime || raceTime + 30, isPlayer: true },
+    ...aiRiders.map((ai, i) => ({ name: ai.aiConf.name, time: ai.finishTime || raceTime + 30 + (i + 1) * 5, isPlayer: false })),
+  ].sort((a, b) => a.time - b.time);
+
+  const rows = allRiders.map((r, i) => `
+    <tr class="${r.isPlayer ? 'player' : ''}">
+      <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i + 1) + '.'}</td>
+      <td>${r.name}</td>
+      <td>${r.time < raceTime + 29 ? r.time.toFixed(2) + 's' : 'DNF'}</td>
+    </tr>`).join('');
+
+  const pos = allRiders.findIndex(r => r.isPlayer) + 1;
+  const medal = pos === 1 ? '🥇 1st Place!' : pos === 2 ? '🥈 2nd Place!' : pos === 3 ? '🥉 3rd Place!' : `${pos}th Place`;
+
+  showPanel(`
+    <h2>🏆 Race Results</h2>
+    <p style="font-size:1.3em;color:#ffe060;margin:8px 0">${medal}</p>
+    <table class="result-table">
+      <thead><tr><th>Pos</th><th>Rider</th><th>Time</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div style="margin-top:12px">
+      <button class="btn green" onclick="startRace()">🔄 Race Again</button>
+      <button class="btn" onclick="showTrackSelect()">🗺️ Change Track</button>
+      <button class="btn" onclick="showMenu()">🏠 Menu</button>
+    </div>
+  `);
+  screen.style.display = 'flex';
+}
+
+// ══════════════════════════════════════════════════════════
+//  KEYBOARD
+// ══════════════════════════════════════════════════════════
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// ══════════════════════════════════════════════════════════
+//  BOOT
+// ══════════════════════════════════════════════════════════
+showMenu();
+animId = requestAnimationFrame(loop);
+</script>
+</body>
+</html>
